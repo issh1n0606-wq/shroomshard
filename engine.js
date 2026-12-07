@@ -8,3 +8,20 @@ const grams=s=>{const a=new Set();for(const w of clean(s).toLowerCase().split(/[
 export function rank(items,{text='',date='',status={},events=[],limit=5}={}){const ctx=text.toLowerCase(),cg=grams(ctx),out=[];for(const p of items){if(p.kind!=='plot'||(status[p.id]&&status[p.id]!=='available')||eligibility(p,date,status,events))continue;const hit=p.tags.filter(t=>t.length>1&&ctx.includes(t.toLowerCase()));const g=grams(p.title+' '+p.tags.join(' ')+' '+p.body.slice(0,1000));let n=0;for(const t of g)if(cg.has(t))n++;const score=hit.length*12+n/Math.sqrt(Math.max(1,g.size))+(p.eventId?20:0)+(p.prerequisites.length?5:0);if(hit.length||n>=3||p.eventId||p.prerequisites.length)out.push({p,score,reason:hit.length?'匹配：'+hit.slice(0,5).join('、'):'文字或前置条件匹配，需核对情境'});}return out.sort((a,b)=>b.score-a.score).slice(0,limit);}
 export function injection(p){return `【下一轮导演候选｜玩家已选，尚未发生】\n${p.title}\n${p.chain?'剧情链：'+p.chain+' / '+p.stage+'\n':''}${p.condition?'适用条件：'+p.condition+'\n':''}${p.body}\n按日期、人物实际知情及本轮授权择取；条件不符暂缓，不把未写事件当作正史。`;}
 export function hasCycle(p,items){const map=new Map(items.map(x=>[x.id,x]));map.set(p.id,p);const path=new Set(),done=new Set();function visit(id){if(path.has(id))return true;if(done.has(id))return false;path.add(id);for(const dep of map.get(id)?.prerequisites||[])if(visit(dep))return true;path.delete(id);done.add(id);return false;}return visit(p.id);}
+
+// Local extraction is evidence-based, not a substitute for semantic analysis.
+export function localContext(messages,names=[]){
+ const texts=messages.filter(m=>m&&!m.is_user&&!m.is_system).slice(-6).map(m=>clean(m.mes));
+ const rawLast=texts.at(-1)||'', last=rawLast.replace(/<bbs_end>[\s\S]*$/i,''), tail=last.slice(-4200), recent=texts.join('\n').slice(-16000);
+ const explicit=(keys)=>{const re=new RegExp('(?:^|\\n|[【\\[])\\s*(?:'+keys+')\\s*[：:]\\s*([^\\n】\\]]{1,180})','g');return [...last.matchAll(re)].at(-1)?.[1]?.trim()||'';};
+ const scene=explicit('地点|场景|当前地点|当前场景');const people=explicit('在场人物|在场者|当前人物|在场');
+ const mentioned=[...new Set(names.map(clean).filter(n=>n.length>=2&&n.length<=20&&tail.includes(n)))].slice(0,12);
+ const lines=recent.split(/(?<=[。！？；\n])/u).map(clean).filter(t=>t.length>=5&&t.length<=240&&/尚未|还没|未完成|待办|约好|约定|改天|明天|后天|等到|等会儿|下次|还要|准备去|打算|计划|答应|记得/.test(t));
+ const locationHint=tail.split(/(?<=[。！？；\n])/u).map(clean).filter(t=>t.length>=5&&t.length<=180&&/大厅|到达厅|候机厅|机场|车厢|包厢|办公室|会议室|实验室|餐厅|咖啡馆|客厅|卧室|公寓|酒店|医院|车内|门口|书房|展厅|剧院/.test(t)).at(-1)||'';
+ return {scene:scene||'',locationHint,present:people?people.split(/[、，,；;\/]/).map(clean).filter(Boolean):[],mentioned,pending:[...new Set(lines)].slice(-8),evidence:tail.slice(-450),mode:'local'};
+}
+export function pickLore(entries,text,activated=new Set(),excluded=[]){
+ const lower=clean(text).toLowerCase(), skip=new Set(excluded);const out=[];
+ for(const e of entries){if(!e||e.disable||e.enabled===false||skip.has(e.world)||!clean(e.content))continue;const title=clean(e.comment||e.displayName||e.name);if(/^#\d+\b|候选目录与选取规则/.test(title))continue;const id=e.world+'::'+e.uid;const hit=(Array.isArray(e.key)?e.key:[]).map(clean).filter(k=>k.length>=2&&lower.includes(k.toLowerCase()));const active=activated.has(id);if(!active&&!e.constant&&!hit.length)continue;out.push({id,world:e.world,title:title||'条目 '+e.uid,content:clean(e.content),reason:active?'最近实际激活':e.constant?'常驻设定':'关键词相关（非实际激活）',score:(active?100:0)+(e.constant?20:0)+hit.length*8});}
+ return out.sort((a,b)=>b.score-a.score);
+}
